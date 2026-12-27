@@ -15,7 +15,14 @@ const companyLinks = [
   { href: '/contact', label: 'Contact & Offices' },
 ];
 
-export async function Footer({ hasBlog = false }: { hasBlog?: boolean }) {
+export async function Footer({
+  hasBlog = false,
+  logoUrl,
+}: {
+  hasBlog?: boolean;
+  /** Brand-kit light-background logo: it sits on a white plate here. */
+  logoUrl?: string;
+}) {
   const legal = await getLegalConfig();
 
   const links = hasBlog ? [...companyLinks, { href: '/blog', label: 'Blog' }] : companyLinks;
@@ -41,7 +48,16 @@ export async function Footer({ hasBlog = false }: { hasBlog?: boolean }) {
           <div className="lg:col-span-4">
             <Link href="/" className="mb-4 flex items-center gap-3">
               <span className="inline-flex rounded-sm bg-white p-1.5">
-                <Image src="/logo.png" alt={`${siteConfig.name} logo`} width={40} height={33} />
+                {logoUrl ? (
+                  <img
+                    src={logoUrl}
+                    alt={`${siteConfig.name} logo`}
+                    className="h-[33px] w-auto max-w-[120px] object-contain"
+                    loading="lazy"
+                  />
+                ) : (
+                  <Image src="/logo.png" alt={`${siteConfig.name} logo`} width={40} height={33} />
+                )}
               </span>
               <span className="font-display text-xl font-bold uppercase leading-none tracking-tight text-white">
                 Bharat

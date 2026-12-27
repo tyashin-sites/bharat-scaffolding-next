@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 import { displayFont, bodyFont } from '@/lib/fonts';
+import { BrandKitStyle } from '@/components/BrandKitStyle';
 import { Header } from '@/components/Header';
 import { Footer } from '@/components/Footer';
 import { EnquiryDock } from '@/components/EnquiryDock';
+import { getBrandKit } from '@/lib/brand-kit';
 import { getBlogHasPosts } from '@/lib/blog';
 import { SITE, siteUrl } from '@/lib/seo';
 import { siteConfig } from '@/config/site';
@@ -36,7 +38,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const hasBlog = await getBlogHasPosts();
+  const [hasBlog, { logo }] = await Promise.all([getBlogHasPosts(), getBrandKit()]);
 
   return (
     // PERF: literal background hex on <html>/<body> so the viewport paints in
@@ -50,15 +52,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {/* Platform-served brand kit overrides — layered AFTER globals.css */}
         {/* eslint-disable-next-line @next/next/no-css-tags */}
         <link rel="stylesheet" href="/brand-kit.css" />
+        <BrandKitStyle />
       </head>
       <body
         className="font-body bg-background text-foreground antialiased"
         style={{ backgroundColor: '#FAF8F5' }}
       >
         <div className="flex min-h-screen flex-col">
-          <Header hasBlog={hasBlog} />
+          <Header hasBlog={hasBlog} logoUrl={logo.light} />
           <main className="flex-1 overflow-x-clip pt-16 md:pt-[104px]">{children}</main>
-          <Footer hasBlog={hasBlog} />
+          <Footer hasBlog={hasBlog} logoUrl={logo.light} />
         </div>
         <EnquiryDock />
       </body>

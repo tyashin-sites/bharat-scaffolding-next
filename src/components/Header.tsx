@@ -9,7 +9,14 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { siteConfig } from '@/config/site';
 
-export function Header({ hasBlog = false }: { hasBlog?: boolean }) {
+export function Header({
+  hasBlog = false,
+  logoUrl,
+}: {
+  hasBlog?: boolean;
+  /** Brand-kit logo; the built-in mark is the fallback. */
+  logoUrl?: string;
+}) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const pathname = usePathname();
 
@@ -36,13 +43,22 @@ export function Header({ hasBlog = false }: { hasBlog?: boolean }) {
         <div className="flex h-16 items-center justify-between md:h-[72px]">
           {/* Logo */}
           <Link href="/" className="flex items-center gap-3">
-            <Image
-              src="/logo.png"
-              alt={`${siteConfig.name} logo`}
-              width={44}
-              height={37}
-              priority
-            />
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt={`${siteConfig.name} logo`}
+                className="h-[37px] w-auto max-w-[120px] object-contain"
+                fetchPriority="high"
+              />
+            ) : (
+              <Image
+                src="/logo.png"
+                alt={`${siteConfig.name} logo`}
+                width={44}
+                height={37}
+                priority
+              />
+            )}
             <span className="font-display text-lg font-bold uppercase leading-none tracking-tight md:text-xl">
               Bharat
               <span className="text-primary block text-[0.7em] tracking-[0.18em]">
