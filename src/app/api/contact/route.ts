@@ -6,11 +6,10 @@ import { getCloudflareContext } from '@opennextjs/cloudflare';
  *
  * 1. Validates the payload (name, phone, email, message required; company /
  *    location optional).
- * 2. ALWAYS logs the lead with a `LEAD:` prefix so no lead is ever lost
- *    (visible in `wrangler tail` / Cloudflare logs).
- * 3. Forwards in the background (waitUntil) to the Tyashin Contact Form &
- *    Lead Capture plugin endpoint with the server-side API key.
- * 4. Always responds fast — forwarding never blocks the response.
+ * 2. Sends it to the Tyashin Contact Form & Lead Capture plugin with the
+ *    server-side API key and waits for the answer: the visitor is told "sent"
+ *    only when the lead is stored.
+ * 3. Logs the lead's id or the error status, never what the visitor typed.
  */
 
 type LeadPayload = {
@@ -30,6 +29,22 @@ function str(v: unknown, max: number): string {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
 }
 
+const SEND_FAILED = 'We could not send your message. Please try again.';
+
+function platform(): { apiKey?: string; apiUrl: string } {
+  let env: Record<string, unknown> = {};
+  try {
+    env = getCloudflareContext().env as Record<string, unknown>;
+  } catch {
+    // No Cloudflare context (plain next dev): process.env only.
+  }
+  const pick = (k: string) => (env[k] ?? process.env[k]) as string | undefined;
+  return {
+    apiKey: pick('TYASHIN_API_KEY') || undefined,
+    apiUrl: pick('TYASHIN_API_URL') || 'https://website-api.tyashin.com',
+  };
+}
+
 export async function POST(request: Request) {
   let body: LeadPayload;
   try {
@@ -41,7 +56,7 @@ export async function POST(request: Request) {
   const name = str(body.name, 100);
   const company = str(body.company, 200);
   const email = str(body.email, 200);
-  const phone = str(body.phone, 40);
+  const phone = str(body.phone, 30);
   const location = str(body.location, 200);
   const message = str(body.message, 5000);
   const fromEstimator = body.source === 'estimator';
@@ -59,68 +74,43 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'Requirement is required' }, { status: 400 });
   }
 
-  const lead = {
-    name,
-    company: company || undefined,
-    email,
-    phone,
-    location: location || undefined,
-    message,
-    source: fromEstimator ? 'estimator' : 'contact',
-    submittedAt: new Date().toISOString(),
-  };
-
-  // Insurance: the lead is ALWAYS visible in worker logs, even if platform
-  // forwarding is unavailable or fails.
-  console.log('LEAD:', JSON.stringify(lead));
+  const { apiKey, apiUrl } = platform();
+  if (!apiKey) {
+    console.error('LEAD: no TYASHIN_API_KEY binding, nothing was sent');
+    return NextResponse.json({ ok: false, error: SEND_FAILED }, { status: 503 });
+  }
 
   try {
-    const { env, ctx } = getCloudflareContext();
-    const apiKey =
-      ((env as Record<string, unknown>).TYASHIN_API_KEY as string) ?? process.env.TYASHIN_API_KEY;
-    const apiUrl =
-      ((env as Record<string, unknown>).TYASHIN_API_URL as string) ??
-      process.env.TYASHIN_API_URL ??
-      'https://website-api.tyashin.com';
-
-    if (typeof apiKey === 'string' && apiKey.length > 0) {
-      const forward = fetch(`${apiUrl}/api/v1/contact/public/submit`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-API-Key': apiKey,
-        },
-        body: JSON.stringify({
-          name,
-          email,
-          phone,
-          subject: `${fromEstimator ? 'Estimator list (indicative)' : 'Scaffolding enquiry'}${company ? ` — ${company}` : ''}${location ? ` (${location})` : ''}`,
-          message,
-          source: fromEstimator
-            ? 'bharat-scaffolding-website-estimator'
-            : 'bharat-scaffolding-website-contact',
-          pageUrl: request.headers.get('referer') || undefined,
-          metadata: { company, location },
-        }),
-      })
-        .then((res) => {
-          if (!res.ok) {
-            console.log(
-              `LEAD: platform forward failed with status ${res.status} — lead preserved in log above`
-            );
-          }
-        })
-        .catch((err) => {
-          console.log(
-            `LEAD: platform forward errored (${String(err)}) — lead preserved in log above`
-          );
-        });
-      ctx.waitUntil(forward);
-    } else {
-      console.log('LEAD: no TYASHIN_API_KEY binding — log-only fallback used');
+    const res = await fetch(`${apiUrl}/api/v1/contact/public/submit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-API-Key': apiKey,
+        // Signed by dispatch; lets the platform see the visitor, not this Worker.
+        'X-Tyashin-Visitor': request.headers.get('x-tyashin-visitor') ?? '',
+      },
+      body: JSON.stringify({
+        name,
+        email,
+        phone,
+        subject: `${fromEstimator ? 'Estimator list (indicative)' : 'Scaffolding enquiry'}${company ? ` — ${company}` : ''}${location ? ` (${location})` : ''}`.slice(0, 200),
+        message,
+        source: fromEstimator
+          ? 'bharat-scaffolding-website-estimator'
+          : 'bharat-scaffolding-website-contact',
+        pageUrl: request.headers.get('referer')?.slice(0, 500) || undefined,
+        metadata: { company, location },
+      }),
+    });
+    const data = (await res.json().catch(() => null)) as { data?: { id?: number } } | null;
+    if (!res.ok) {
+      console.error(`LEAD: the platform answered ${res.status}`);
+      return NextResponse.json({ ok: false, error: SEND_FAILED }, { status: 502 });
     }
-  } catch {
-    console.log('LEAD: no Cloudflare context — log-only fallback used');
+    console.log(`LEAD: stored, id ${data?.data?.id ?? 'unknown'}`);
+  } catch (err) {
+    console.error(`LEAD: the platform could not be reached (${String(err)})`);
+    return NextResponse.json({ ok: false, error: SEND_FAILED }, { status: 502 });
   }
 
   return NextResponse.json({ ok: true });
